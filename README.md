@@ -4,7 +4,7 @@ Local-first event editing for home cameras. One verified daily video per camera,
 
 ## 项目状态
 
-当前处于设计阶段，尚无可运行版本。[Epic #1](https://github.com/youngbeom-shin/HomeEventCut/issues/1) 跟踪开发顺序与验收条件。首个交付目标是只读盘点和合成测试样本。
+已提供只读盘点原型（Python 3.9+，仅需标准库）。[Epic #1](https://github.com/youngbeom-shin/HomeEventCut/issues/1) 跟踪开发顺序与验收条件。其余剪辑功能仍在设计中。
 
 ## 计划中的流程
 
@@ -19,3 +19,19 @@ Local-first event editing for home cameras. One verified daily video per camera,
 - 请勿向 Git、Issues、PR 或 CI 上传真实录像、截图、音频、字幕、识别结果、摄像头标识、本机路径或运行日志。
 - 复现问题请使用合成样本和虚构配置。提交前检查暂存内容，忽略规则无法阻止所有敏感文件进入版本库。
 - 每次变更聚焦一个子议题，在 PR 中引用对应议题，说明验证方式及数据安全影响。
+
+## 只读盘点
+
+在仓库根目录运行，以下路径均为虚构示例。仅 --archive 必填，各目录必须彼此独立。
+
+```sh
+python3 -B inventory.py --archive /example/archive --inbox /example/inbox \
+  --published /example/published --receipts /example/receipts
+python3 -B -m unittest discover -s tests -v
+```
+
+- 原片和导入口按第一层子目录区分摄像头，文件名以 YYYYMMDDhhmmss_YYYYMMDDhhmmss.mp4 结束。忽略隐藏项和符号链接。时间按摄像头当地墙上时钟计算，单个文件最长支持 24 小时。
+- 标准输出为本地 JSON。totals 按根目录统计逻辑字节，days 仅列观察到的日期。coverage 和 gaps 是从当天零时起算的秒数区间，含起点不含终点。跨日文件只在开始日计数和统计字节。导入口和归档共同参与覆盖统计。
+- issues 中 duplicate_interval 仅指同摄像头起止时间相同。missing_source 表示归档扫描未发现回执目标，不能证明删除。不要据此清理文件。
+- 可选的成片目录使用 摄像头/…/YYYY-MM-DD.mp4 和同名 .inputs.txt、.manifest.txt。仅比较片段列表、数量和成片字节数。可选的 JSON 回执使用 published_targets 绝对路径列表及 seal.raw 对应的设备号、inode、字节数和纳秒修改时间。
+- 此命令只读文件名、文件属性和清单，不解码视频，不验证画质，也不执行归档、剪辑或删除。报告含本地相对文件名，请勿上传。测试在临时目录使用虚构文件，安装 FFmpeg 后还会生成短测试视频。
