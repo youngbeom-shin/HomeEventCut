@@ -99,3 +99,21 @@ class InventoryTest(unittest.TestCase):
         report = inventory(self.archive)
         self.assertEqual(report["days"][0]["coverage"], [[0, 1]])
         self.assertEqual(before, self.snapshot())
+
+    def test_output_types(self):
+        self.write(self.out, "A/2030-01-01.mp4")
+        self.write(self.out, "A/.2030-01-02.tmp.mp4", "xx")
+        self.write(self.out, "A/.hidden.mp4")
+        self.write(self.out, "A/pending/v_20300101120000_20300101120500.mp4")
+        self.write(self.out, "A/old/v_20300101130000_20300101130500.mp4")
+        self.write(self.out, "A/old/unknown.mp4")
+        self.write(self.out, "loose.mp4")
+        report = inventory(self.archive, published=self.out, pending_dirs=["pending", "old"])
+        counts = report["output_types"]
+        self.assertEqual(counts["daily"]["files"], 1)
+        self.assertEqual(counts["temporary"], {"files": 1, "bytes": 2})
+        self.assertEqual(counts["pending"]["files"], 3)
+        self.assertEqual(counts["other"]["files"], 1)
+        self.assertEqual(report["days"][0]["pending_files"], 2)
+        for key in ("files", "bytes"):
+            self.assertEqual(sum(v[key] for v in counts.values()), report["totals"]["published"][key])

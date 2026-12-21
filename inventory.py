@@ -10,7 +10,7 @@ RANGE = re.compile(r"(?<!\d)(\d{14})_(\d{14})$")
 DAY = re.compile(r"\d{4}-\d{2}-\d{2}$")
 
 
-def files(root, suffix):
+def files(root, suffix, include_staging=False):
     if not root.is_dir() or root.is_symlink():
         raise ValueError(f"Expected a directory: {root}")
 
@@ -21,7 +21,9 @@ def files(root, suffix):
         dirs[:] = sorted(d for d in dirs if not d.startswith("."))
         for name in sorted(names):
             path = Path(folder, name)
-            if (not name.startswith(".") and name.lower().endswith(suffix)
+            visible = not name.startswith(".")
+            staging = include_staging and name.lower().endswith(".tmp.mp4")
+            if ((visible or staging) and name.lower().endswith(suffix)
                     and not path.is_symlink() and path.is_file()):
                 yield path
 
@@ -52,7 +54,7 @@ def summarize(ranges):
     return coverage, gaps
 
 
-def inventory(archive, inbox=None, published=None, receipts=None):
+def inventory(archive, inbox=None, published=None, receipts=None, pending_dirs=()):
     days, issues, seen = {}, [], {}
     roots = {"archive": archive, "inbox": inbox, "published": published}
     paths = [root.resolve() for root in [*roots.values(), receipts] if root]
@@ -63,16 +65,24 @@ def inventory(archive, inbox=None, published=None, receipts=None):
     def day(camera, date):
         return days.setdefault((camera, date), {
             "camera": camera, "date": date, "ranges": [], "source_files": 0,
+            "pending_files": 0, "pending_bytes": 0,
             "source_bytes": 0, "published_files": 0, "published_bytes": 0,
         })
 
     originals = {}
     totals = {}
+    output_types = {}
+
+    def count_output(category, size):
+        entry = output_types.setdefault(category, {"files": 0, "bytes": 0})
+        entry["files"] += 1
+        entry["bytes"] += size
+
     for kind, root in roots.items():
         if root is None:
             continue
         totals[kind] = {"files": 0, "bytes": 0}
-        for path in files(root, ".mp4"):
+        for path in files(root, ".mp4", include_staging=kind == "published"):
             rel = path.relative_to(root)
             info = path.stat()
             size = info.st_size
@@ -81,18 +91,40 @@ def inventory(archive, inbox=None, published=None, receipts=None):
             totals[kind]["files"] += 1
             totals[kind]["bytes"] += size
             ref = f"{kind}/{rel.as_posix()}"
+            if kind == "published" and path.name.lower().endswith(".tmp.mp4"):
+                count_output("temporary", size)
+                issues.append(["temporary_output", ref])
+                continue
             if len(rel.parts) < 2 or not size:
+                if kind == "published":
+                    count_output("other", size)
                 issues.append(["missing_camera" if size else "empty_file", ref])
                 continue
             camera = rel.parts[0]
             if kind == "published":
+                if any(part in pending_dirs for part in rel.parts[1:-1]):
+                    count_output("pending", size)
+                    match = RANGE.search(path.stem)
+                    try:
+                        if not match:
+                            raise ValueError
+                        start = datetime.strptime(match.group(1), "%Y%m%d%H%M%S")
+                    except ValueError:
+                        issues.append(["invalid_pending_timestamp", ref])
+                        continue
+                    row = day(camera, start.date().isoformat())
+                    row["pending_files"] += 1
+                    row["pending_bytes"] += size
+                    continue
                 try:
                     if not DAY.fullmatch(path.stem):
                         raise ValueError
                     date = datetime.strptime(path.stem, "%Y-%m-%d").date()
                 except ValueError:
+                    count_output("other", size)
                     issues.append(["unclassified_output", ref])
                     continue
+                count_output("daily", size)
                 row = day(camera, date.isoformat())
                 if row["published_files"]:
                     issues.append(["multiple_outputs", ref])
@@ -173,13 +205,16 @@ def inventory(archive, inbox=None, published=None, receipts=None):
         row = days[key]
         row["coverage"], row["gaps"] = summarize(row.pop("ranges"))
         rows.append(row)
-    return {"totals": totals, "days": rows, "issues": sorted(issues)}
+    return {"totals": totals, "output_types": output_types,
+            "days": rows, "issues": sorted(issues)}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("archive", "inbox", "published", "receipts"):
         parser.add_argument("--" + name, type=Path, required=name == "archive")
+    parser.add_argument("--pending-dir", dest="pending_dirs", action="append", default=[],
+                        help="Pending clip folder name under each camera (repeatable)")
     args = parser.parse_args()
     try:
         report = inventory(**vars(args))
